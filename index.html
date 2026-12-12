@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#FFFFFF">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="記帳">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://discord.com; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>個人帳本</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="page-width masthead-inner">
+      <h1>個人帳本</h1>
+      <button type="button" id="lock" class="secondary" hidden>登出這台裝置</button>
+    </div>
+  </header>
+  <main class="page-width">
+    <section id="gate" class="gate" aria-labelledby="gate-title">
+      <h2 id="gate-title">解鎖帳本</h2>
+      <form id="unlock">
+        <div id="bookmark-field" class="bookmark-field" hidden>
+          <label for="bookmark-input">書籤網址</label>
+          <input type="password" id="bookmark-input" placeholder="完整網址或 # 後的片段"
+            autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="unlock-status">
+        </div>
+        <label for="password">帳本密碼</label>
+        <input type="password" id="password" required autocomplete="off">
+        <label class="check-control"><input type="checkbox" id="remember-device" autocomplete="off" checked> 記住這台裝置</label>
+        <button id="unlock-button" type="submit">解鎖</button>
+      </form>
+      <p id="unlock-status" role="status"></p>
+      <noscript>請開啟 JavaScript 後重新載入，以便在瀏覽器解密帳本。</noscript>
+    </section>
+
+    <div id="dashboard" hidden>
+      <section class="analysis" aria-labelledby="summary-title">
+        <div class="panel-heading">
+          <span id="analysis-focus" class="focus-anchor" tabindex="-1" role="group" aria-labelledby="summary-title"></span>
+          <h2 id="summary-title">每月分析</h2>
+          <label for="month">月份</label>
+          <select id="month"></select>
+        </div>
+        <p id="updated-at" class="chart-caption" role="status"></p>
+        <div class="summary">
+          <div>
+            <h3>當月支出</h3>
+            <p id="current-total" class="current-total"></p>
+            <p class="comparison"><span id="previous-total"></span><span id="change"></span></p>
+          </div>
+          <dl class="month-metrics">
+            <div><dt>日均花費</dt><dd id="daily-average"></dd></div>
+            <div><dt>支出筆數</dt><dd id="transaction-count"></dd></div>
+          </dl>
+        </div>
+      </section>
+
+      <div class="charts">
+        <section class="panel" id="categories-panel" aria-labelledby="categories-title">
+          <div class="panel-heading">
+            <h2 id="categories-title">分類支出</h2>
+          </div>
+          <div class="breakdown">
+            <div class="ring" id="ring" aria-hidden="true">
+              <span id="ring-total"></span>
+            </div>
+            <ul class="category-list" id="category-list" aria-label="各分類支出"></ul>
+          </div>
+          <p id="ring-note" class="muted" hidden>環形圖僅計入淨支出為正的分類，清單保留各類淨額。</p>
+        </section>
+
+        <section class="panel history-panel" aria-labelledby="history-title">
+          <div class="panel-heading">
+            <h2 id="history-title">近 12 個月</h2>
+            <label class="check-control"><input type="checkbox" id="stacked"> 依分類堆疊</label>
+          </div>
+          <p class="chart-caption">點選月份查看分析、分類與明細<span class="month-axis-unit">（橫軸單位：月）</span></p>
+          <div class="history-chart">
+            <div id="history-axis" class="history-axis" aria-hidden="true"></div>
+            <div id="bars" class="bars" role="group" aria-label="最近十二個月支出（元）"></div>
+          </div>
+          <ul id="stack-legend" class="stack-legend" aria-label="堆疊圖圖例" hidden></ul>
+        </section>
+      </div>
+
+      <section class="panel transactions" aria-labelledby="recent-title">
+        <div class="panel-heading"><h2 id="recent-title">最近記帳</h2></div>
+        <ul id="recent-entries" class="entry-list"></ul>
+      </section>
+
+      <details class="panel transactions">
+        <summary>當月詳細分析</summary>
+        <div class="analysis-details">
+          <section class="analysis-card category-changes" aria-labelledby="category-change-title">
+            <h3 id="category-change-title">分類與上月比較</h3>
+            <ul id="category-changes" class="analysis-list"></ul>
+          </section>
+          <section class="analysis-card" aria-labelledby="top-transactions-title">
+            <h3 id="top-transactions-title">金額最高的 5 筆支出</h3>
+            <ol id="top-transactions" class="analysis-list"></ol>
+          </section>
+          <section class="analysis-card" aria-labelledby="top-items-title">
+            <h3 id="top-items-title">花最多的 5 個品項</h3>
+            <ol id="top-items" class="analysis-list"></ol>
+          </section>
+        </div>
+      </details>
+
+      <section class="panel transactions" aria-labelledby="entries-title">
+        <div class="panel-heading">
+          <h2 id="entries-title">支出明細</h2>
+          <label for="category">分類</label>
+          <select id="category"></select>
+        </div>
+        <p id="entries-summary" class="chart-caption" aria-live="polite"></p>
+        <ul class="entry-list" id="entries"></ul>
+      </section>
+
+      <section class="panel transactions" aria-labelledby="unparsed-title">
+        <div class="panel-heading">
+          <h2 id="unparsed-title">無法解析的訊息</h2>
+          <span id="unparsed-count" class="muted"></span>
+        </div>
+        <p id="unparsed-empty" class="chart-caption" hidden>沒有待確認的訊息。</p>
+        <ul class="entry-list" id="unparsed"></ul>
+      </section>
+    </div>
+  </main>
+  <footer id="composer" class="composer" hidden>
+    <div class="page-width composer-inner">
+      <p id="send-status" role="status"></p>
+      <form id="record-form">
+        <label class="focus-anchor" for="record-input">輸入一筆記帳</label>
+        <input id="record-input" type="text" placeholder="例如 星步谷地 季卡470" maxlength="2000" enterkeyhint="send" autocomplete="off" required>
+        <button id="record-send" type="submit">送出</button>
+      </form>
+    </div>
+  </footer>
+</body>
+</html>

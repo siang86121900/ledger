@@ -1,0 +1,12 @@
+{
+  "name": "記帳",
+  "short_name": "記帳",
+  "lang": "zh-Hant-TW",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F7F7F7",
+  "theme_color": "#FFFFFF",
+  "icons": [
+    {"src": "./apple-touch-icon.png", "sizes": "180x180", "type": "image/png"}
+  ]
+}
