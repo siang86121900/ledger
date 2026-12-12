@@ -19,6 +19,7 @@ const chartAmount = (amount, format = number) => Math.abs(amount) >= 10000
 const dateKey = (date) => taipeiDate.format(date);
 const monthLabel = (month) => `${month.slice(0, 4)} 年 ${Number(month.slice(5))} 月`;
 const sum = (values) => values.reduce((total, amount) => total + amount, 0);
+const foodCategories = new Set(["早餐", "午餐", "晚餐", "飲料", "餐飲"]);
 let ledger;
 let categories = [];
 let categoryColors = new Map();
@@ -187,6 +188,8 @@ function renderAnalysis(month) {
 
 function renderBreakdown(month) {
   const amounts = amountsFor(month);
+  const foodTotal = sum(amounts.filter((_, index) => foodCategories.has(categories[index])));
+  byId("food-total").textContent = `吃喝合計　${money(foodTotal)}`;
   const positiveTotal = sum(amounts.map((amount) => Math.max(0, amount)));
   let start = 0;
   const stops = [];
