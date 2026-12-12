@@ -81,6 +81,13 @@ async function decrypt({ iv, ciphertext }, key) {
   return JSON.parse(new TextDecoder().decode(plaintext));
 }
 
+function isCalendarDate(value) {
+  if (typeof value !== "string" || value.length !== 10 || !/^\d{4}-\d{2}-\d{2}$/.test(value)
+      || value.startsWith("0000-")) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
 function normalize(source) {
   if (source.version !== 1 || !Array.isArray(source.entries) || !Array.isArray(source.unparsed)) {
     throw new Error("帳本格式有誤。");
@@ -88,7 +95,7 @@ function normalize(source) {
   const normalizeDates = (rows) => rows.map((row) => {
     const time = Date.parse(row.at);
     if (!Number.isFinite(time)) throw new Error("帳本內有無法辨識的日期。");
-    const date = row.expense_date ?? dateKey(new Date(time));
+    const date = isCalendarDate(row.expense_date) ? row.expense_date : dateKey(new Date(time));
     return { ...row, time, date, month: date.slice(0, 7) };
   }).sort((a, b) => b.time - a.time);
   const entries = normalizeDates(source.entries);
@@ -302,7 +309,7 @@ function renderEntries() {
 function renderEntry(entry) {
   const row = element("li", "entry");
   const date = element("time", "entry-date", entry.date);
-  date.dateTime = entry.expense_date ?? entry.at;
+  date.dateTime = entry.date === entry.expense_date ? entry.date : entry.at;
   const item = element("div", "entry-item");
   const editable = webhookURL && entry.item && !entry.provisional
     && /^[0-9]{1,20}-[0-9]+$/.test(entry.id);
@@ -321,8 +328,119 @@ function renderEntry(entry) {
   return row;
 }
 
+let calendarDate = null;
+const calendarNumber = new Intl.NumberFormat("zh-TW", { useGrouping: false, maximumFractionDigits: 2 });
+const calendarCompact = new Intl.NumberFormat("zh-TW", {
+  notation: "compact", useGrouping: false, maximumFractionDigits: 1,
+});
+const calendarCompactWhole = new Intl.NumberFormat("zh-TW", {
+  notation: "compact", useGrouping: false, maximumFractionDigits: 0,
+});
+
+function dailyExpenses(entries, month) {
+  const days = new Map();
+  for (const entry of entries) {
+    if (entry.month !== month) continue;
+    if (!days.has(entry.date)) days.set(entry.date, { total: 0, pending: 0, items: [] });
+    const day = days.get(entry.date);
+    day.total += entry.amount;
+    if (entry.pending) day.pending++;
+    day.items.push(entry);
+  }
+  return days;
+}
+
+function calendarWeeks(month) {
+  const first = new Date(`${month}-01T00:00:00Z`);
+  const last = new Date(first);
+  last.setUTCMonth(first.getUTCMonth() + 1, 0);
+  const firstColumn = first.getUTCDay();
+  return Array.from({ length: Math.ceil((firstColumn + last.getUTCDate()) / 7) }, (_, week) =>
+    Array.from({ length: 7 }, (_, column) => {
+      const day = week * 7 + column - firstColumn + 1;
+      return day < 1 || day > last.getUTCDate() ? null : `${month}-${String(day).padStart(2, "0")}`;
+    }));
+}
+
+function calendarLevel(total, peak) {
+  if (total <= 0 || peak <= 0) return 0;
+  return Math.max(1, Math.min(4, Math.ceil((total / peak) * 4)));
+}
+
+function calendarAmount(amount) {
+  const magnitude = Math.abs(amount);
+  if (magnitude >= 1e16) return amount.toExponential(0).replace("e+", "e");
+  if (magnitude < 1000) return calendarNumber.format(amount);
+  if (magnitude < 9999.5) return amount.toFixed(0);
+  if (magnitude < 10000) return calendarCompactWhole.format(amount);
+  const unit = magnitude >= 1e12 ? 1e12 : magnitude >= 1e8 ? 1e8 : 1e4;
+  return (magnitude >= 100 * unit ? calendarCompactWhole : calendarCompact).format(amount);
+}
+
+function renderCalendarDetails(date, days) {
+  byId("calendar-details").hidden = !date;
+  const day = days.get(date);
+  byId("calendar-date").textContent = date ? `${date} 支出明細｜合計 ${money(day?.total ?? 0)}` : "";
+  const rows = (day?.items ?? []).map(renderEntry);
+  if (date && !rows.length) rows.push(element("li", "empty", "這一天沒有支出。"));
+  byId("calendar-entries").replaceChildren(...rows);
+}
+
+function selectCalendarDate(button, date, days) {
+  const previous = byId("calendar-days").querySelector('[aria-expanded="true"]');
+  calendarDate = calendarDate === date ? null : date;
+  previous?.setAttribute("aria-expanded", "false");
+  button.setAttribute("aria-expanded", String(calendarDate === date));
+  renderCalendarDetails(calendarDate, days);
+}
+
+function renderCalendar(month) {
+  if (calendarDate?.slice(0, 7) !== month) calendarDate = null;
+  const today = dateKey(new Date());
+  const days = dailyExpenses(ledger.entries, month);
+  const peak = Math.max(0, ...Array.from(days.values(), (day) => day.total));
+  byId("calendar-month").textContent = monthLabel(month);
+  byId("calendar-days").replaceChildren(...calendarWeeks(month).map((week) => {
+    const row = element("tr");
+    for (const date of week) {
+      const cell = element("td");
+      row.append(cell);
+      if (!date) continue;
+      const day = days.get(date);
+      const button = element("button", "calendar-day");
+      button.type = "button";
+      button.dataset.date = date;
+      if (day) button.dataset.level = calendarLevel(day.total, peak);
+      button.setAttribute("aria-controls", "calendar-details");
+      button.setAttribute("aria-expanded", String(calendarDate === date));
+      if (date === today) button.setAttribute("aria-current", "date");
+      const description = [date, day ? money(day.total) : "無支出"];
+      const heading = element("span", "calendar-day-heading");
+      heading.append(element("span", "calendar-day-number", Number(date.slice(8))));
+      if (day?.pending) {
+        description.push(`${day.pending} 筆待同步`);
+        heading.append(element("span", "calendar-pending"));
+      }
+      button.append(heading);
+      if (day) {
+        const text = calendarAmount(day.total);
+        const amount = element("span", "calendar-amount", text);
+        amount.classList.toggle("calendar-amount-long", text.length > 4);
+        button.append(amount);
+      }
+      button.title = description.join("，");
+      button.setAttribute("aria-label", button.title);
+      button.addEventListener("click", () => selectCalendarDate(button, date, days));
+      cell.append(button);
+    }
+    return row;
+  }));
+  renderCalendarDetails(calendarDate, days);
+}
+
 function renderMonth() {
   renderAnalysis(monthFilter.value);
+  renderCalendar(monthFilter.value);
   renderBreakdown(monthFilter.value);
   renderEntries();
   for (const bar of byId("bars").children) {

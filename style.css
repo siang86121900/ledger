@@ -102,6 +102,55 @@ button:disabled { opacity: .7; cursor: wait; }
 .category-change-row strong, .category-comparison-amounts { white-space: nowrap; overflow-x: auto; }
 .category-comparison-amounts { grid-column: 1 / -1; }
 .rank-label { overflow-wrap: anywhere; }
+.spending-calendar { margin-top: 1rem; }
+.calendar-grid {
+  width: calc(100% + 4px);
+  margin: .5rem -2px 0;
+  border-spacing: 2px;
+  table-layout: fixed;
+}
+.calendar-grid th { padding: .2rem 0; color: var(--muted); font-size: .82rem; font-weight: 600; }
+.calendar-grid td { padding: 0; vertical-align: top; }
+.calendar-day {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-items: start;
+  gap: .18rem;
+  width: 100%;
+  height: 4.2rem;
+  min-width: 0;
+  padding: .27rem clamp(.125rem, .55vw, .5rem);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--calendar-color, var(--canvas));
+  color: var(--heading);
+  text-align: start;
+  line-height: 1.15;
+}
+.spending-calendar [data-level="1"] { --calendar-color: #EAF3FF; }
+.spending-calendar [data-level="2"] { --calendar-color: #D6E8FD; }
+.spending-calendar [data-level="3"] { --calendar-color: #B7D8FA; }
+.spending-calendar [data-level="4"] { --calendar-color: #88BFF3; }
+.calendar-day-heading { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+.calendar-day-number { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.25rem; font-size: .82rem; font-weight: 650; }
+.calendar-day[aria-current="date"] .calendar-day-number { border-radius: 50%; color: white; background: #165A9F; }
+.calendar-day:hover { border-color: #165A9F; }
+.calendar-day[aria-expanded="true"] { box-shadow: inset 0 0 0 2px #165A9F; }
+.calendar-day:focus-visible { outline-offset: -2px; }
+.calendar-amount {
+  width: 100%;
+  white-space: nowrap;
+  font-size: clamp(.75rem, 2.2vw, .95rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.calendar-amount-long { font-size: clamp(.55rem, 2.6vw, .95rem); }
+.calendar-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; margin-top: .45rem; }
+.calendar-scale { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .2rem; }
+.calendar-scale [data-level] { width: .8rem; height: .8rem; border-radius: 3px; background: var(--calendar-color); }
+.calendar-pending { display: inline-block; flex: none; width: .45rem; height: .45rem; border-radius: 50%; background: #8B4500; vertical-align: .08em; }
+.calendar-details { margin-top: .8rem; padding-top: .7rem; border-top: 1px solid var(--line); }
 .charts { display: grid; gap: 1rem; margin-top: 1rem; }
 .panel { min-width: 0; padding: clamp(.85rem, 2.2vw, 1.5rem); }
 .panel-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; }
@@ -233,6 +282,9 @@ body:has(.composer:not([hidden])) main { padding-bottom: calc(5.5rem + env(safe-
   .bar-button:nth-child(even):not([aria-pressed="true"], :last-child) .bar-label-short { visibility: hidden; }
   .bar-button:has(.bar-year) .bar-label-short { visibility: visible; }
   .bar-label { font-size: .625rem; }
+}
+@media (max-width: 26rem) {
+  .spending-calendar { padding-inline: .4rem; }
 }
 @media (min-width: 48rem) {
   .summary { grid-template-columns: 1fr minmax(15rem, .6fr); align-items: end; }
