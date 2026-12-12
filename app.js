@@ -378,6 +378,8 @@ const composer = byId("composer");
 const recordInput = byId("record-input");
 const recordSend = byId("record-send");
 const sendStatus = byId("send-status");
+const refreshButton = byId("refresh");
+const siteVersion = document.querySelector?.('meta[name="ledger-site-version"]')?.content;
 const categoryDialog = byId("category-editor");
 const categorySelect = byId("edit-category");
 const categorySave = byId("save-category");
@@ -392,6 +394,8 @@ let webhookURL;
 let syncedSource;
 let editingEntry;
 let refreshRequest;
+let versionRequest;
+let availableVersion;
 let prefetchRequest;
 let pollTimer;
 let sendInProgress = false;
@@ -470,6 +474,7 @@ function showDashboard() {
   gate.hidden = true;
   composer.hidden = false;
   byId("analysis-focus").focus({ preventScroll: true });
+  schedulePoll();
 }
 
 async function unlockWith(action) {
@@ -521,11 +526,15 @@ lockButton.addEventListener("click", () => {
   window.location.reload();
 });
 
-function restoreSession() {
-  const saved = storageTypes.map((type) => useStorage(type, (storage) => {
+function savedKey(type) {
+  return useStorage(type, (storage) => {
     const record = JSON.parse(storage.getItem(keySlot));
-    return record?.fragment === fragment ? record.encoded : null;
-  })).find(Boolean);
+    return record?.fragment === fragment && typeof record.encoded === "string" ? record.encoded : null;
+  });
+}
+
+function restoreSession() {
+  const saved = storageTypes.map(savedKey).find(Boolean);
   if (!saved) return;
   return unlockWith(async (payload) => {
     let source;
@@ -660,39 +669,111 @@ function applySource(source, preserveSelection = false) {
   if (!webhookURL && !sendStatus.textContent) sendStatus.textContent = "記帳送出功能尚未設定。";
   if (webhookURL && sendStatus.textContent === "記帳送出功能尚未設定。") sendStatus.textContent = "";
   renderDashboard(preserveSelection);
-  byId("updated-at").textContent = "更新於 " + taipeiTime.format(new Date());
+  byId("updated-at").textContent = "更新於 " + taipeiTime.format(new Date())
+    + (availableVersion ? "｜有新版，按重新整理" : "");
+}
+
+function canReload() {
+  return document.visibilityState === "visible" && !sendInProgress && !pendingMessages.size
+    && !recordInput.value.trim() && !categoryDialog.open
+    && !unlockButton.disabled && !passwordInput.value && !bookmarkInput.value;
+}
+
+function reloadSite(version) {
+  if (!canReload()) return false;
+  const url = new URL(window.location.href);
+  // If the CDN still serves the old HTML, retry later without a reload loop.
+  const now = Date.now();
+  const elapsed = now - Number(url.searchParams.get("updated"));
+  if (url.searchParams.has("v") && url.searchParams.has("updated") && elapsed >= 0 && elapsed < 60000) {
+    return false;
+  }
+  url.searchParams.set("v", version);
+  url.searchParams.set("updated", now);
+  window.location.replace(url.href);
+  return true;
+}
+
+function checkSiteVersion() {
+  if (!/^[0-9a-f]{64}$/.test(siteVersion) || !canReload()) return;
+  if (versionRequest) return versionRequest;
+  versionRequest = (async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(`./version.json?t=${Date.now()}`, {
+        cache: "no-store", credentials: "omit", signal: controller.signal,
+      });
+      if (!response.ok) return;
+      const { version } = await response.json();
+      if (typeof version !== "string" || !/^[0-9a-f]{64}$/.test(version)
+          || version === siteVersion || !canReload()) return;
+
+      if (activeKey && !savedKey("localStorage")) {
+        availableVersion = version;
+        const status = byId("updated-at");
+        status.textContent = `${status.textContent.split("｜")[0]}｜有新版，按重新整理`;
+      } else {
+        reloadSite(version);
+      }
+    } catch {
+      // A missing version marker must not interfere with refreshing the ledger.
+    } finally {
+      clearTimeout(timeout);
+    }
+  })().finally(() => { versionRequest = null; });
+  return versionRequest;
 }
 
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (pendingMessages.size && document.visibilityState === "visible") {
-    pollTimer = setTimeout(refresh, 15000);
+  if (document.visibilityState === "visible") {
+    pollTimer = pendingMessages.size ? setTimeout(refresh, 15000) : setTimeout(async () => {
+      await checkSiteVersion();
+      if (!refreshRequest) schedulePoll();
+    }, 60000);
   }
 }
 
 function refresh() {
   if (!activeKey || refreshRequest) return refreshRequest;
+  refreshButton.disabled = true;
   refreshRequest = (async () => {
     try {
       applySource(await decrypt(await loadPayload(), activeKey), true);
     } catch {
       const status = byId("updated-at");
-      status.textContent = `${status.textContent.split("｜")[0]}｜更新失敗，重新開啟可再試。`;
+      status.textContent = `${status.textContent.split("｜")[0]}｜更新失敗，請再試一次。`;
     } finally {
+      refreshButton.disabled = false;
       refreshRequest = null;
       schedulePoll();
+      checkSiteVersion();
     }
   })();
   return refreshRequest;
 }
 
+refreshButton.addEventListener("click", () => {
+  if (availableVersion && reloadSite(availableVersion)) return;
+  return refresh();
+});
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") clearTimeout(pollTimer);
   else if (activeKey) refresh();
-  else if (fragment && !unlockButton.disabled) prefetchPayload();
+  else {
+    if (fragment && !unlockButton.disabled) prefetchPayload();
+    checkSiteVersion();
+    schedulePoll();
+  }
 });
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) refresh();
+  if (!event.persisted) return;
+  if (activeKey) refresh();
+  else {
+    checkSiteVersion();
+    schedulePoll();
+  }
 });
 
 async function sendWebhook(content) {
@@ -817,3 +898,4 @@ if (fragment) {
 } else {
   unlockStatus.textContent = "請用完整書籤網址開啟";
 }
+schedulePoll();

@@ -13,8 +13,9 @@
   <title>個人帳本</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" href="./style.css">
-  <script defer src="./app.js"></script>
+  <meta name="ledger-site-version" content="008aa76889e6c3314c1b2b94347d50081819574b1696549690b922a580d7ecd5">
+  <link rel="stylesheet" href="./style.css?v=008aa76889e6c3314c1b2b94347d50081819574b1696549690b922a580d7ecd5">
+  <script defer src="./app.js?v=008aa76889e6c3314c1b2b94347d50081819574b1696549690b922a580d7ecd5"></script>
 </head>
 <body>
   <header class="masthead">
@@ -49,7 +50,10 @@
           <label for="month">月份</label>
           <select id="month"></select>
         </div>
-        <p id="updated-at" class="chart-caption" role="status"></p>
+        <div class="update-controls">
+          <p id="updated-at" class="chart-caption" role="status"></p>
+          <button id="refresh" type="button">重新整理</button>
+        </div>
         <div class="summary">
           <div>
             <h3>當月支出</h3>

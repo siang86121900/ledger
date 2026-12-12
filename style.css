@@ -137,6 +137,8 @@ button:disabled { opacity: .7; cursor: wait; }
 .swatch { flex: none; width: .7rem; height: .7rem; border-radius: 2px; }
 .share { color: var(--muted); text-align: end; font-size: .8rem; }
 #ring-note, .chart-caption { margin-top: .55rem; }
+.update-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .55rem 0; }
+.update-controls .chart-caption { margin: 0; }
 .check-control { display: inline-flex; align-items: center; gap: .3rem; min-height: 44px; cursor: pointer; }
 input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
 .history-panel { display: flex; flex-direction: column; }
