@@ -1,6 +1,5 @@
 "use strict";
 
-const categories = ["遊戲", "餐飲", "交通", "訂閱", "購物", "其他", "居住", "生活"];
 const byId = (id) => document.getElementById(id);
 const monthFilter = byId("month");
 const categoryFilter = byId("category");
@@ -21,6 +20,8 @@ const dateKey = (date) => taipeiDate.format(date);
 const monthLabel = (month) => `${month.slice(0, 4)} 年 ${Number(month.slice(5))} 月`;
 const sum = (values) => values.reduce((total, amount) => total + amount, 0);
 let ledger;
+let categories = [];
+let categoryColors = new Map();
 
 function offsetMonth(month, offset) {
   const [year, monthNumber] = month.split("-").map(Number);
@@ -35,7 +36,7 @@ function element(tag, className, value) {
 }
 
 function categoryColor(index) {
-  return `var(--category-${index + 1})`;
+  return categoryColors.get(categories[index]) ?? `var(--category-${index + 1}, var(--accent))`;
 }
 
 function categoryLabel(category, index) {
@@ -449,6 +450,14 @@ function renderMonth() {
 }
 
 function render(source, preserveSelection = false) {
+  const rules = source.category_rules ?? [];
+  // 舊的加密資料仍可顯示已儲存的分類。
+  categories = rules.length ? rules.map(([name]) => name) : ["其他"];
+  if (!rules.length && Array.isArray(source.entries)) {
+    const savedCategories = source.entries.map((entry) => entry.category).filter((name) => typeof name === "string");
+    categories = [...new Set([...savedCategories, ...categories])];
+  }
+  categoryColors = new Map(rules.map(([name, , , , color]) => [name, color]));
   ledger = normalize(source);
   const existingMonth = preserveSelection ? monthFilter.value : "";
   const existingCategory = preserveSelection ? categoryFilter.value : "";
@@ -458,7 +467,7 @@ function render(source, preserveSelection = false) {
   monthFilter.replaceChildren(...choices.map((month) => new Option(monthLabel(month), month)));
   monthFilter.value = choices.includes(existingMonth) ? existingMonth : current;
   categoryFilter.replaceChildren(new Option("全部分類", ""), ...categories.map((category) => new Option(category)));
-  categoryFilter.value = existingCategory;
+  categoryFilter.value = categories.includes(existingCategory) ? existingCategory : "";
   if (!preserveSelection) stacked.checked = false;
   stacked.onchange = () => renderBars(months, current);
   renderBars(months, current);
@@ -718,8 +727,14 @@ function previewEntry(line, rules, memory) {
   const rest = clean.slice(amountMatch.index + amountMatch[0].length);
   const item = (clean.slice(0, amountMatch.index) + " " + rest).trim().replace(/\s+/g, " ");
   const folded = item.toLowerCase();
-  const category = tag ?? memory.get(item)
-    ?? rules.find(([, words]) => words.some((word) => folded.includes(word)))?.[0] ?? "其他";
+  const remembered = memory.get(item);
+  const firstWord = item.split(/\s/, 1)[0];
+  const leading = rules.find(([name, , , leading]) => leading && name === firstWord)?.[0];
+  const matched = rules.find(([, words]) => words.some((word) => folded.includes(word)))?.[0];
+  const keyword = matched && matched !== "餐飲" ? matched
+    : rules.find(([, , additional = []]) => additional.some((word) => folded.includes(word)))?.[0] ?? matched;
+  const category = tag ?? (rules.some(([name]) => name === remembered) ? remembered : undefined)
+    ?? leading ?? keyword ?? "其他";
   return { ...line, item, amount, category, category_source: tag ? "manual" : "auto",
     expense_date: dated.expense_date, provisional: true };
 }
