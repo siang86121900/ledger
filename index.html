@@ -134,6 +134,21 @@
       </section>
     </div>
   </main>
+  <dialog id="category-editor" aria-labelledby="category-editor-title">
+    <form id="category-form">
+      <h2 id="category-editor-title">更改分類</h2>
+      <p id="edit-item"></p>
+      <label for="edit-category">分類</label>
+      <select id="edit-category" autofocus></select>
+      <p class="muted">也會套用到過去與之後同名的品項。含手動 #標籤的紀錄會沿用標籤。</p>
+      <p id="manual-category-note" class="muted" hidden>這筆有手動 #標籤，會保留目前的分類。</p>
+      <p id="category-status" role="status"></p>
+      <div class="dialog-actions">
+        <button id="cancel-category" type="button">取消</button>
+        <button id="save-category" type="submit">儲存</button>
+      </div>
+    </form>
+  </dialog>
   <footer id="composer" class="composer" hidden>
     <div class="page-width composer-inner">
       <p id="send-status" role="status"></p>

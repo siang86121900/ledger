@@ -1,6 +1,6 @@
 "use strict";
 
-const categories = ["遊戲", "餐飲", "交通", "訂閱", "購物", "其他"];
+const categories = ["遊戲", "餐飲", "交通", "訂閱", "購物", "其他", "居住", "生活"];
 const byId = (id) => document.getElementById(id);
 const monthFilter = byId("month");
 const categoryFilter = byId("category");
@@ -88,7 +88,7 @@ function normalize(source) {
   const normalizeDates = (rows) => rows.map((row) => {
     const time = Date.parse(row.at);
     if (!Number.isFinite(time)) throw new Error("帳本內有無法辨識的日期。");
-    const date = dateKey(new Date(time));
+    const date = row.expense_date ?? dateKey(new Date(time));
     return { ...row, time, date, month: date.slice(0, 7) };
   }).sort((a, b) => b.time - a.time);
   const entries = normalizeDates(source.entries);
@@ -295,15 +295,30 @@ function renderEntries() {
   const entries = ledger.entries.filter((entry) => entry.month === month
     && (!category || entry.category === category));
   byId("entries-summary").textContent = `${monthLabel(month)}｜${entries.length} 筆｜${money(sum(entries.map((entry) => entry.amount)))}`;
-  byId("entries").replaceChildren(...(entries.length ? entries.map((entry) => {
-    const row = element("li", "entry");
-    const date = element("time", "entry-date", entry.date);
-    date.dateTime = entry.at;
-    const item = element("div", "entry-item");
-    item.append(element("span", "", entry.item), categoryLabel(entry.category, categories.indexOf(entry.category)));
-    row.append(date, item, element("strong", "entry-amount", money(entry.amount)));
-    return row;
-  }) : [element("li", "empty", "這個月份與分類沒有支出明細。")]));
+  byId("entries").replaceChildren(...(entries.length ? entries.map(renderEntry) :
+    [element("li", "empty", "這個月份與分類沒有支出明細。")]));
+}
+
+function renderEntry(entry) {
+  const row = element("li", "entry");
+  const date = element("time", "entry-date", entry.date);
+  date.dateTime = entry.expense_date ?? entry.at;
+  const item = element("div", "entry-item");
+  const editable = webhookURL && entry.item && !entry.provisional
+    && /^[0-9]{1,20}-[0-9]+$/.test(entry.id);
+  if (editable) {
+    const button = element("button", "entry-edit", entry.item);
+    button.type = "button";
+    button.setAttribute("aria-label", `更改「${entry.item}」的分類`);
+    button.addEventListener("click", () => openCategoryEditor(entry));
+    item.append(button);
+  } else {
+    item.append(element("span", "", entry.item));
+  }
+  item.append(categoryLabel(entry.category, categories.indexOf(entry.category)));
+  if (entry.pending) item.append(element("span", "pending-label", "待同步"));
+  row.append(date, item, element("strong", "entry-amount", money(entry.amount)));
+  return row;
 }
 
 function renderMonth() {
@@ -337,7 +352,9 @@ function render(source, preserveSelection = false) {
     const row = element("li", "entry unparsed-entry");
     const date = element("time", "entry-date", entry.date);
     date.dateTime = entry.at;
-    row.append(date, element("span", "raw-message", entry.raw));
+    const raw = element("span", "raw-message", entry.raw);
+    if (entry.pending) raw.append(element("small", "pending-label", "待同步"));
+    row.append(date, raw);
     return row;
   }));
 }
@@ -361,13 +378,19 @@ const composer = byId("composer");
 const recordInput = byId("record-input");
 const recordSend = byId("record-send");
 const sendStatus = byId("send-status");
-const pendingRecords = new Map();
+const categoryDialog = byId("category-editor");
+const categorySelect = byId("edit-category");
+const categorySave = byId("save-category");
+const categoryCancel = byId("cancel-category");
+const categoryStatus = byId("category-status");
+const pendingMessages = new Map();
 const taipeiTime = new Intl.DateTimeFormat("zh-TW", {
   timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
 let activeKey;
 let webhookURL;
-let categoryRules = [];
+let syncedSource;
+let editingEntry;
 let refreshRequest;
 let prefetchRequest;
 let pollTimer;
@@ -519,56 +542,130 @@ function restoreSession() {
   });
 }
 
-function categoryPreview(raw) {
-  const known = new Set(categoryRules.map(([name]) => name));
-  const tags = [...raw.matchAll(/#([\p{L}\p{N}_]+)/gu)].map((match) => match[1]);
-  const explicit = tags.reverse().find((tag) => known.has(tag));
-  const folded = raw.toLowerCase();
-  return explicit ?? categoryRules.find(([, words]) => words.some((word) => folded.includes(word)))?.[0] ?? "其他";
+const datePrefix = /^\s*([0-9]{1,2})\/([0-9]{1,2})(?![0-9/])/;
+const categoryCommand = "!ledger-category ";
+const amountNumber = "(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\\.[0-9]+)?";
+const amountPattern = new RegExp(
+  "((?:(?:NT\\$|\\$)[ \\t]*)?([+-]?" + amountNumber + "))(?:[ \\t]*元)?", "gi",
+);
+const arithmetic = new RegExp(amountNumber + "[ \\t]*(?:元[ \\t]*)?\\+[ \\t]*(?:NT\\$|\\$)?" + amountNumber, "i");
+const amountFollower = /^(?![xX]\s*[0-9])[A-Za-z0-9人杯份個張次件盒包瓶位罐打台顆支條雙組]/;
+
+function previewDate(raw, today) {
+  const prefix = raw.match(datePrefix);
+  if (!prefix) return { clean: raw };
+  const month = Number(prefix[1]);
+  const day = Number(prefix[2]);
+  if (new Date(Date.UTC(2000, month - 1, day)).getUTCMonth() !== month - 1 || day < 1) return null;
+  for (let year = Number(today.slice(0, 4)); year > 0; year--) {
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    if (date.getUTCMonth() !== month - 1) continue;
+    const key = date.toISOString().slice(0, 10);
+    if (key <= today) return { clean: raw.slice(prefix[0].length), expense_date: key };
+  }
+  return null;
 }
 
-function renderRecent() {
-  const list = [...pendingRecords.values(), ...ledger.entries].sort((a, b) => b.time - a.time);
-  byId("recent-entries").replaceChildren(...(list.length ? list.slice(0, 5).map((entry) => {
-    const row = element("li", "entry");
-    const date = element("time", "entry-date", dateKey(new Date(entry.time)));
-    const item = element("div", "entry-item", entry.item);
-    item.append(categoryLabel(entry.category, categories.indexOf(entry.category)));
-    row.append(date, item, entry.pending
-      ? element("span", "pending-label", "待同步")
-      : element("strong", "entry-amount", money(entry.amount)));
-    return row;
-  }) : [element("li", "empty", "還沒有記帳。")]));
+function previewEntry(line, rules, memory) {
+  const dated = previewDate(line.raw, dateKey(new Date(line.at)));
+  if (!dated) return null;
+  let tag;
+  const clean = dated.clean.replace(/#([\p{L}\p{N}_]+)/gu, (match, name) => {
+    if (!rules.some(([category]) => name === category)) return match;
+    tag = name;
+    return "";
+  });
+  if (arithmetic.test(clean)) return null;
+  let amountMatch;
+  for (const candidate of clean.matchAll(amountPattern)) {
+    const prefix = clean.slice(0, candidate.index);
+    if (/[xX0-9]$/.test(prefix) || /[×*+]$/.test(prefix.trimEnd())
+        || /[0-9]\s*(?:元\s*)?[xX]$/.test(prefix.trimEnd())
+        || amountFollower.test(clean.slice(candidate.index + candidate[1].length))) continue;
+    amountMatch = candidate;
+  }
+  if (!amountMatch) return null;
+  const amount = Number(amountMatch[2].replaceAll(",", ""));
+  if (!Number.isFinite(amount)) return null;
+  const rest = clean.slice(amountMatch.index + amountMatch[0].length);
+  const item = (clean.slice(0, amountMatch.index) + " " + rest).trim().replace(/\s+/g, " ");
+  const folded = item.toLowerCase();
+  const category = tag ?? memory.get(item)
+    ?? rules.find(([, words]) => words.some((word) => folded.includes(word)))?.[0] ?? "其他";
+  return { ...line, item, amount, category, category_source: tag ? "manual" : "auto",
+    expense_date: dated.expense_date, provisional: true };
 }
 
-function alreadySynced(id) {
-  return ledger.entries.some((row) => row.message_id === id)
-    || ledger.unparsed.some((row) => row.message_id === id);
+function alreadySynced(id, source) {
+  return (typeof source.last_message_id === "string" && /^[0-9]{1,20}$/.test(source.last_message_id)
+      && BigInt(id) <= BigInt(source.last_message_id))
+    || source.entries.some((row) => row.message_id === id)
+    || source.unparsed.some((row) => row.message_id === id);
+}
+
+function optimisticSource(source) {
+  const entries = [...source.entries];
+  const unparsed = [...source.unparsed];
+  const memory = new Map(Object.entries(source.category_memory ?? {}));
+  const corrections = new Map();
+  const ordered = [...pendingMessages].sort(([a], [b]) => BigInt(a) < BigInt(b) ? -1 : 1);
+  for (const [, operation] of ordered) {
+    if (operation.category) {
+      memory.set(operation.item, operation.category);
+      corrections.set(operation.item, operation.category);
+    }
+  }
+  for (const [id, operation] of ordered) {
+    if (operation.category) continue;
+    const lines = operation.raw.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/);
+    if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+    lines.forEach((raw, index) => {
+      const line = { id: id + "-" + (index + 1), at: operation.at, raw, pending: true };
+      line.message_id = id;
+      const entry = previewEntry(line, source.category_rules ?? [], memory);
+      if (entry) entries.push(entry);
+      else unparsed.push(line);
+    });
+  }
+  return { ...source, unparsed, entries: entries.map((entry) => {
+    const category = corrections.get(entry.item);
+    return category && entry.category_source !== "manual" ? { ...entry, category, pending: true } : entry;
+  }) };
+}
+
+function renderDashboard(preserveSelection = true) {
+  render(optimisticSource(syncedSource), preserveSelection);
+  const list = ledger.entries.slice(0, 5);
+  byId("recent-entries").replaceChildren(...(list.length ? list.map(renderEntry)
+    : [element("li", "empty", "還沒有記帳。")]));
 }
 
 function applySource(source, preserveSelection = false) {
-  render(source, preserveSelection);
+  if (syncedSource?.last_message_id && source.last_message_id
+      && BigInt(source.last_message_id) < BigInt(syncedSource.last_message_id)) return;
+  syncedSource = source;
   webhookURL = typeof source.webhook_url === "string"
     && /^https:\/\/discord\.com\/api\/webhooks\/[0-9]{1,20}\/[A-Za-z0-9_-]+$/.test(source.webhook_url)
     ? source.webhook_url : null;
-  categoryRules = source.category_rules ?? [];
-  const hadPending = pendingRecords.size > 0;
-  for (const id of pendingRecords.keys()) {
-    if (alreadySynced(id)) pendingRecords.delete(id);
+  const hadPending = pendingMessages.size > 0;
+  for (const id of pendingMessages.keys()) {
+    if (alreadySynced(id, source)) pendingMessages.delete(id);
   }
-  if (hadPending && !pendingRecords.size && sendStatus.dataset.state === "pending") {
+  if (hadPending && !pendingMessages.size && sendStatus.dataset.state === "pending") {
+    sendStatus.dataset.state = "synced";
     sendStatus.textContent = "已同步，請查看最近記帳或無法解析的訊息。";
   }
   recordSend.disabled = sendInProgress || !webhookURL;
   if (!webhookURL && !sendStatus.textContent) sendStatus.textContent = "記帳送出功能尚未設定。";
   if (webhookURL && sendStatus.textContent === "記帳送出功能尚未設定。") sendStatus.textContent = "";
-  renderRecent();
-  byId("updated-at").textContent = `更新於 ${taipeiTime.format(new Date())}`;
+  renderDashboard(preserveSelection);
+  byId("updated-at").textContent = "更新於 " + taipeiTime.format(new Date());
 }
 
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (pendingRecords.size && document.visibilityState === "visible") {
+  if (pendingMessages.size && document.visibilityState === "visible") {
     pollTimer = setTimeout(refresh, 15000);
   }
 }
@@ -598,34 +695,53 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) refresh();
 });
 
+async function sendWebhook(content) {
+  // multipart 保留原文，wait 會回傳 Discord 核發的訊息 ID 和時間。
+  const sent = Date.now();
+  const body = new FormData();
+  body.append("payload_json", JSON.stringify({ content, allowed_mentions: { parse: [] } }));
+  const response = await fetch(webhookURL + "?wait=true", {
+    method: "POST", body, credentials: "omit", redirect: "error",
+  });
+  if (!response.ok) throw new Error();
+  const { id, timestamp } = await response.json();
+  if (typeof id !== "string" || !/^[0-9]{1,20}$/.test(id)) throw new Error();
+  const time = Date.parse(timestamp);
+  return { id, at: new Date(Number.isFinite(time) ? time : sent).toISOString() };
+}
+
+function showPending(id, operation, label) {
+  if (alreadySynced(id, syncedSource)) {
+    sendStatus.dataset.state = "synced";
+    sendStatus.textContent = "已同步，請查看最近記帳或無法解析的訊息。";
+    return;
+  }
+  pendingMessages.set(id, operation);
+  sendStatus.dataset.state = "pending";
+  renderDashboard();
+  const guessed = [...new Set(ledger.entries.filter((entry) => entry.message_id === id)
+    .map((entry) => entry.category))];
+  sendStatus.textContent = "待同步｜" + (guessed.length ? "預估分類：" + guessed.join("、") : label);
+  refresh();
+}
+
 byId("record-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const raw = recordInput.value;
   if (sendInProgress || !webhookURL || !raw.trim()) return;
+  if (raw.startsWith(categoryCommand)) {
+    sendStatus.dataset.state = "error";
+    sendStatus.textContent = "請點選支出品項更改分類。";
+    return;
+  }
   sendInProgress = true;
   recordSend.disabled = true;
   recordInput.readOnly = true;
   sendStatus.dataset.state = "sending";
   sendStatus.textContent = "送出中…";
   try {
-    // multipart 表單保留原文，並以 wait 取得 Discord 核發的訊息 ID。
-    const body = new FormData();
-    body.append("payload_json", JSON.stringify({ content: raw, allowed_mentions: { parse: [] } }));
-    const response = await fetch(`${webhookURL}?wait=true`, { method: "POST", body, credentials: "omit", redirect: "error" });
-    if (!response.ok) throw new Error();
-    const { id } = await response.json();
-    if (typeof id !== "string" || !/^[0-9]{1,20}$/.test(id)) throw new Error();
-    if (!alreadySynced(id)) {
-      const category = categoryPreview(raw);
-      pendingRecords.set(id, { item: raw, category, time: Date.now(), pending: true });
-      sendStatus.dataset.state = "pending";
-      sendStatus.textContent = `待同步｜預估分類：${category}`;
-      renderRecent();
-      refresh();
-    } else {
-      sendStatus.dataset.state = "synced";
-      sendStatus.textContent = "已同步，請查看最近記帳或無法解析的訊息。";
-    }
+    const { id, at } = await sendWebhook(raw);
+    showPending(id, { raw, at }, "新記帳");
     recordInput.value = "";
   } catch {
     sendStatus.dataset.state = "error";
@@ -634,6 +750,46 @@ byId("record-form").addEventListener("submit", async (event) => {
     sendInProgress = false;
     recordInput.readOnly = false;
     recordSend.disabled = !webhookURL;
+  }
+});
+
+function openCategoryEditor(entry) {
+  if (sendInProgress || !webhookURL) return;
+  editingEntry = entry;
+  byId("edit-item").textContent = entry.item;
+  byId("manual-category-note").hidden = entry.category_source !== "manual";
+  categorySelect.replaceChildren(...categories.map((category) => new Option(category)));
+  const latest = [...pendingMessages.values()].reverse().find((operation) => operation.item === entry.item);
+  categorySelect.value = latest?.category ?? (Object.hasOwn(syncedSource.category_memory ?? {}, entry.item)
+    ? syncedSource.category_memory[entry.item] : entry.category);
+  categoryStatus.textContent = "";
+  categoryDialog.showModal();
+}
+
+categoryCancel.addEventListener("click", () => categoryDialog.close());
+categoryDialog.addEventListener("cancel", (event) => {
+  if (sendInProgress) event.preventDefault();
+});
+
+byId("category-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const category = categorySelect.value;
+  if (sendInProgress || !webhookURL || !editingEntry || !categories.includes(category)) return;
+  const { id: entryId, item } = editingEntry;
+  sendInProgress = true;
+  recordSend.disabled = true;
+  categorySave.disabled = categoryCancel.disabled = categorySelect.disabled = true;
+  categoryStatus.textContent = "送出中…";
+  try {
+    const { id } = await sendWebhook(categoryCommand + entryId + " " + category);
+    categoryDialog.close();
+    showPending(id, { item, category }, "已送出分類修正");
+  } catch {
+    categoryStatus.textContent = "無法確認送出，已保留所選分類。";
+  } finally {
+    sendInProgress = false;
+    recordSend.disabled = !webhookURL;
+    categorySave.disabled = categoryCancel.disabled = categorySelect.disabled = false;
   }
 });
 

@@ -20,6 +20,8 @@
   --category-4: #8A65C9;
   --category-5: #D59433;
   --category-6: #596F91;
+  --category-7: #9B6845;
+  --category-8: #527E30;
   font: 16px/1.55 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif;
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -176,6 +178,7 @@ input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--acce
 .entry { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: .15rem .65rem; align-items: baseline; padding: .7rem 0; }
 .entry-date { grid-column: 1 / -1; color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
 .entry-item { display: grid; gap: .16rem; overflow-wrap: anywhere; }
+.entry-edit { width: fit-content; max-width: 100%; padding: .15rem 0; border: 0; background: none; text-align: start; color: var(--heading); text-decoration: underline; overflow-wrap: anywhere; }
 .entry-item .category-label { font-size: .84rem; color: var(--muted); }
 .raw-message { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; }
 .empty { color: var(--muted); padding-block: .65rem; }
@@ -202,6 +205,12 @@ input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--acce
 #send-status:not(:empty) { margin: 0 .35rem .35rem; color: var(--muted); font-size: .85rem; }
 body:has(.composer:not([hidden])) main { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
 .pending-label { color: var(--muted); font-size: .84rem; }
+.raw-message .pending-label { display: block; }
+#category-editor { width: min(26rem, calc(100% - 2rem)); padding: 1.25rem; border: 1px solid var(--line); border-radius: 12px; color: inherit; }
+#category-editor::backdrop { background: #12274480; }
+#category-form { display: grid; gap: .65rem; overflow-wrap: anywhere; }
+#category-status:empty { display: none; }
+.dialog-actions { display: flex; justify-content: end; gap: .5rem; }
 @media (max-width: 47.999rem) {
   .breakdown { grid-template-columns: minmax(5rem, .6fr) minmax(0, 1.4fr); gap: .6rem; }
   .ring { width: 100%; }
