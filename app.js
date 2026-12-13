@@ -396,6 +396,18 @@ function selectCalendarDate(button, date, days) {
   previous?.setAttribute("aria-expanded", "false");
   button.setAttribute("aria-expanded", String(calendarDate === date));
   renderCalendarDetails(calendarDate, days);
+  const calendar = calendarDate && button.closest?.(".spending-calendar");
+  if (calendar && window.matchMedia("(max-width: 47.999rem)").matches) {
+    const topGap = 12;
+    const bottomGap = 4;
+    const composerBounds = composer.getBoundingClientRect();
+    const availableBottom = composerBounds.height > 0 ? composerBounds.top : window.innerHeight;
+    calendar.style.setProperty("--calendar-available-height", `${availableBottom - topGap - bottomGap}px`);
+    const bounds = calendar.getBoundingClientRect();
+    if (bounds.top < 0 || bounds.bottom >= availableBottom) {
+      window.scrollBy({ top: bounds.top - topGap, behavior: "instant" });
+    }
+  }
 }
 
 function renderCalendar(month) {
@@ -536,6 +548,31 @@ function useStorage(type, operation) {
   } catch {
     // Browsers can deny storage access, while still allowing a password unlock.
     return null;
+  }
+}
+
+function initializePanelToggles() {
+  const storageKey = "ledger-collapsed";
+  const saved = useStorage("localStorage", (storage) => JSON.parse(storage.getItem(storageKey)));
+  const toggles = [...dashboard.querySelectorAll(".panel-toggle")];
+  const collapsed = new Set(toggles.map((button) => button.dataset.panel)
+    .filter((key) => Array.isArray(saved) && saved.includes(key)));
+  for (const button of toggles) {
+    const key = button.dataset.panel;
+    const body = byId(button.getAttribute("aria-controls"));
+    const indicator = button.querySelector(".panel-indicator");
+    const update = () => {
+      body.hidden = collapsed.has(key);
+      button.setAttribute("aria-expanded", String(!body.hidden));
+      indicator.textContent = body.hidden ? "▸" : "▾";
+    };
+    update();
+    button.addEventListener("click", () => {
+      if (collapsed.has(key)) collapsed.delete(key);
+      else collapsed.add(key);
+      update();
+      useStorage("localStorage", (storage) => storage.setItem(storageKey, JSON.stringify([...collapsed])));
+    });
   }
 }
 
@@ -1022,6 +1059,7 @@ if (window.visualViewport) {
   positionComposer();
 }
 
+initializePanelToggles();
 let fragment = bookmarkFragment();
 for (const type of storageTypes) useStorage(type, (storage) => storage.removeItem("ledger.dashboard.aes-key"));
 useStorage("sessionStorage", (storage) => {
