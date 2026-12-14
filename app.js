@@ -310,22 +310,35 @@ function renderEntries() {
     [element("li", "empty", "這個月份與分類沒有支出明細。")]));
 }
 
+function shortStoreName(store) {
+  // 公司型態、空白或括號能界定分店名稱。無分隔的「店」可能是品牌的一部分。
+  const withoutBranch = store
+    .replace(/\s*[（(][^（）()]*?(?:分公司|營業所|門市|店)[）)]$/u, "")
+    .replace(/(?:股份有限公司|有限公司)\s*.*(?:分公司|營業所|門市|店)$/u, "")
+    .replace(/\s+\S*(?:分公司|營業所|門市|店)$/u, "")
+    .replace(/(?:股份有限公司|有限公司|分公司|營業所|門市)$/u, "");
+  return withoutBranch.trim().replace(/餐飲$/u, "").trim() || store;
+}
+
 function renderEntry(entry) {
   const row = element("li", "entry");
   const date = element("time", "entry-date", entry.date);
   date.dateTime = entry.date === entry.expense_date ? entry.date : entry.at;
   const item = element("div", "entry-item");
+  const store = typeof entry.store === "string" ? entry.store.trim() : "";
+  const label = store ? `${entry.item}・${shortStoreName(store)}` : entry.item;
   const editable = webhookURL && entry.item && !entry.provisional
     && /^[0-9]{1,20}-[0-9]+$/.test(entry.id);
+  const itemLabel = element(editable ? "button" : "span", editable ? "entry-edit" : "", label);
+  if (store) itemLabel.classList.add("entry-label-with-store");
   if (editable) {
-    const button = element("button", "entry-edit", entry.item);
-    button.type = "button";
-    button.setAttribute("aria-label", `更改「${entry.item}」的分類`);
-    button.addEventListener("click", () => openCategoryEditor(entry));
-    item.append(button);
-  } else {
-    item.append(element("span", "", entry.item));
+    itemLabel.type = "button";
+    itemLabel.setAttribute("aria-label", `更改「${label}」的分類`);
+    itemLabel.addEventListener("click", () => openCategoryEditor(entry));
+  } else if (store) {
+    itemLabel.title = store;
   }
+  item.append(itemLabel);
   item.append(categoryLabel(entry.category, categories.indexOf(entry.category)));
   if (entry.pending) item.append(element("span", "pending-label", "待同步"));
   row.append(date, item, element("strong", "entry-amount", money(entry.amount)));
@@ -1078,6 +1091,10 @@ function openCategoryEditor(entry) {
   if (sendInProgress || !webhookURL) return;
   editingEntry = entry;
   byId("edit-item").textContent = entry.item;
+  const store = typeof entry.store === "string" ? entry.store.trim() : "";
+  const storeDetail = byId("edit-store");
+  storeDetail.textContent = store;
+  storeDetail.hidden = !store;
   byId("manual-category-note").hidden = entry.category_source !== "manual";
   categorySelect.replaceChildren(...categories.map((category) => new Option(category)));
   const parsed = typeof entry.raw === "string" ? parsePreviewEntry(entry, categories) : null;

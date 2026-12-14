@@ -247,6 +247,7 @@ input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--acce
 .entry-date { grid-column: 1 / -1; color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
 .entry-item { display: grid; gap: .16rem; overflow-wrap: anywhere; }
 .entry-edit { width: fit-content; max-width: 100%; padding: .15rem 0; border: 0; background: none; text-align: start; color: var(--heading); text-decoration: underline; overflow-wrap: anywhere; }
+.entry-label-with-store { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .entry-item .category-label { font-size: .84rem; color: var(--muted); }
 .raw-message { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; }
 .empty { color: var(--muted); padding-block: .65rem; }
@@ -276,6 +277,7 @@ body:has(.composer:not([hidden])) main { padding-bottom: calc(5.5rem + env(safe-
 .raw-message .pending-label { display: block; }
 #category-editor { width: min(26rem, calc(100% - 2rem)); padding: 1.25rem; border: 1px solid var(--line); border-radius: 12px; color: inherit; }
 #category-editor::backdrop { background: #12274480; }
+#edit-store { overflow-wrap: anywhere; }
 #category-form { display: grid; gap: .65rem; overflow-wrap: anywhere; }
 #category-status:empty { display: none; }
 .dialog-actions { display: flex; justify-content: end; gap: .5rem; }
