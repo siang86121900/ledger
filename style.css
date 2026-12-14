@@ -280,22 +280,18 @@ body:has(.composer:not([hidden])) main { padding-bottom: calc(5.5rem + env(safe-
 #category-status:empty { display: none; }
 .dialog-actions { display: flex; justify-content: end; gap: .5rem; }
 @media (max-width: 47.999rem) {
-  .spending-calendar:has(.calendar-details:not([hidden])) {
-    display: flex;
-    flex-direction: column;
-    max-block-size: max(42rem, var(--calendar-available-height, calc(100svh - 5rem - env(safe-area-inset-bottom))));
+  #calendar-body:has(.calendar-details:not([hidden])) .calendar-day {
+    height: 44px;
+    gap: .1rem;
+    padding-block: .125rem;
   }
-  .spending-calendar:has(.calendar-details:not([hidden])) #calendar-body,
-  .calendar-details:not([hidden]) {
-    display: flex;
-    flex-direction: column;
-    min-block-size: 0;
+  #calendar-entries {
+    max-block-size: var(--calendar-list-height);
+    overflow-y: auto;
+    overflow-anchor: none;
   }
-  #calendar-title, #calendar-month, .calendar-grid, .calendar-legend, #calendar-date {
-    flex: none;
-  }
-  #calendar-entries { overflow-y: auto; }
   #calendar-entries .entry { padding-block: .15rem; }
+  #calendar-entries .entry-date { display: none; }
   .breakdown { grid-template-columns: minmax(5rem, .6fr) minmax(0, 1.4fr); gap: .6rem; }
   .ring { width: 100%; }
   .history-chart { --axis-width: 3rem; --value-space: 2rem; }

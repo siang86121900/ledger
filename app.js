@@ -333,6 +333,7 @@ function renderEntry(entry) {
 }
 
 let calendarDate = null;
+let calendarVisibleBottom;
 const calendarNumber = new Intl.NumberFormat("zh-TW", { useGrouping: false, maximumFractionDigits: 2 });
 const calendarCompact = new Intl.NumberFormat("zh-TW", {
   notation: "compact", useGrouping: false, maximumFractionDigits: 1,
@@ -387,7 +388,10 @@ function renderCalendarDetails(date, days) {
   byId("calendar-date").textContent = date ? `${date} 支出明細｜合計 ${money(day?.total ?? 0)}` : "";
   const rows = (day?.items ?? []).map(renderEntry);
   if (date && !rows.length) rows.push(element("li", "empty", "這一天沒有支出。"));
-  byId("calendar-entries").replaceChildren(...rows);
+  const list = byId("calendar-entries");
+  const scrollTop = list.scrollTop;
+  list.replaceChildren(...rows);
+  if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;
 }
 
 function selectCalendarDate(button, date, days) {
@@ -396,18 +400,67 @@ function selectCalendarDate(button, date, days) {
   previous?.setAttribute("aria-expanded", "false");
   button.setAttribute("aria-expanded", String(calendarDate === date));
   renderCalendarDetails(calendarDate, days);
-  const calendar = calendarDate && button.closest?.(".spending-calendar");
-  if (calendar && window.matchMedia("(max-width: 47.999rem)").matches) {
-    const topGap = 12;
-    const bottomGap = 4;
-    const composerBounds = composer.getBoundingClientRect();
-    const availableBottom = composerBounds.height > 0 ? composerBounds.top : window.innerHeight;
-    calendar.style.setProperty("--calendar-available-height", `${availableBottom - topGap - bottomGap}px`);
-    const bounds = calendar.getBoundingClientRect();
-    if (bounds.top < 0 || bounds.bottom >= availableBottom) {
-      window.scrollBy({ top: bounds.top - topGap, behavior: "instant" });
+  fitCalendar(true);
+}
+
+function fitCalendar(reveal = false) {
+  if (!calendarDate || !window.matchMedia("(max-width: 47.999rem)").matches) return;
+  const body = byId("calendar-body");
+  if (body.hidden || dashboard.hidden) return;
+  const calendar = body.parentElement;
+  const viewport = window.visualViewport;
+  const viewportTop = viewport?.offsetTop ?? 0;
+  const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight);
+  const composerBounds = composer.getBoundingClientRect();
+  const bottom = composerBounds.height ? Math.min(viewportBottom, composerBounds.top) : viewportBottom;
+  const previousBottom = calendarVisibleBottom ?? bottom;
+  calendarVisibleBottom = bottom;
+  const before = calendar.getBoundingClientRect();
+  const list = byId("calendar-entries");
+  const heading = byId("calendar-date");
+  const listBefore = list.getBoundingClientRect();
+  const headingTop = heading.getBoundingClientRect().top;
+  // Keep the height above readers who have already scrolled past the details.
+  if (!reveal && headingTop < viewportTop && before.bottom < bottom) return;
+
+  const first = list.firstElementChild;
+  const last = list.children[Math.min(list.children.length, 3) - 1];
+  const firstRowsHeight = last.getBoundingClientRect().bottom - first.getBoundingClientRect().top;
+  const calendarHeightWithoutList = before.height - listBefore.height;
+  const visibleTop = viewportTop + 12;
+  const visibleBottom = bottom - 4;
+  // Keep three complete rows even when the whole month needs more than one screen.
+  const listHeight = Math.max(Math.ceil(firstRowsHeight), Math.floor(visibleBottom - visibleTop - calendarHeightWithoutList));
+  calendar.style.setProperty("--calendar-list-height", `${listHeight}px`);
+
+  if (!reveal) {
+    const wasReading = headingTop < previousBottom && listBefore.bottom > viewportTop;
+    const listBottom = list.getBoundingClientRect().bottom;
+    const overlap = Math.ceil(listBottom - bottom + 1);
+    const readingTop = headingTop >= viewportTop ? headingTop : listBefore.top;
+    const scroll = Math.min(overlap, Math.floor(readingTop - viewportTop));
+    if (wasReading && overlap > 1 && scroll > 0) window.scrollBy({ top: scroll, behavior: "instant" });
+    return;
+  }
+
+  list.scrollTop = 0;
+  const bounds = calendar.getBoundingClientRect();
+  if (bounds.top >= viewportTop && bounds.bottom <= visibleBottom) return;
+
+  const preferredScroll = bounds.height <= visibleBottom - visibleTop
+    ? bounds.top - visibleTop
+    : bounds.bottom - visibleBottom;
+  const maxScroll = Math.floor(heading.getBoundingClientRect().top - viewportTop);
+  const minScroll = Math.ceil(last.getBoundingClientRect().bottom - bottom + 1);
+  let scroll = Math.min(Math.max(Math.ceil(preferredScroll), minScroll), maxScroll);
+  // A page scroll may move these labels above the viewport, leaving each label intact.
+  for (const row of [byId("calendar-month"), calendar.querySelector("thead tr")]) {
+    const rect = row.getBoundingClientRect();
+    if (rect.top < viewportTop + scroll && rect.bottom > viewportTop + scroll) {
+      scroll = Math.min(Math.ceil(rect.bottom - viewportTop), maxScroll);
     }
   }
+  window.scrollBy({ top: scroll, behavior: "instant" });
 }
 
 function renderCalendar(month) {
@@ -452,6 +505,7 @@ function renderCalendar(month) {
     return row;
   }));
   renderCalendarDetails(calendarDate, days);
+  fitCalendar();
 }
 
 function renderMonth() {
@@ -571,6 +625,7 @@ function initializePanelToggles() {
       if (collapsed.has(key)) collapsed.delete(key);
       else collapsed.add(key);
       update();
+      if (key === "calendar" && !body.hidden) fitCalendar(true);
       useStorage("localStorage", (storage) => storage.setItem(storageKey, JSON.stringify([...collapsed])));
     });
   }
@@ -743,12 +798,13 @@ function previewDate(raw, today) {
   return null;
 }
 
-function previewEntry(line, rules, memory) {
-  const dated = previewDate(line.raw, dateKey(new Date(line.at)));
+function parsePreviewEntry(line, categoryNames) {
+  const raw = line.raw.replace(/^[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]*\uFEFF/, "");
+  const dated = previewDate(raw, dateKey(new Date(line.at)));
   if (!dated) return null;
   let tag;
   const clean = dated.clean.replace(/#([\p{L}\p{N}_]+)/gu, (match, name) => {
-    if (!rules.some(([category]) => name === category)) return match;
+    if (!categoryNames.includes(name)) return match;
     tag = name;
     return "";
   });
@@ -765,18 +821,28 @@ function previewEntry(line, rules, memory) {
   const amount = Number(amountMatch[2].replaceAll(",", ""));
   if (!Number.isFinite(amount)) return null;
   const rest = clean.slice(amountMatch.index + amountMatch[0].length);
-  const item = (clean.slice(0, amountMatch.index) + " " + rest).trim().replace(/\s+/g, " ");
+  let item = (clean.slice(0, amountMatch.index) + " " + rest).trim().replace(/\s+/g, " ");
+  const firstWord = item.split(" ", 1)[0];
+  const prefix = item.includes(" ") && dated.clean.trimStart().split(/\s/, 1)[0] === firstWord
+    && categoryNames.includes(firstWord) ? firstWord : undefined;
+  if (prefix) item = item.slice(prefix.length + 1);
+  return { item, amount, tag, firstWord, prefix, expense_date: dated.expense_date };
+}
+
+function previewEntry(line, rules, memory) {
+  const parsed = parsePreviewEntry(line, rules.map(([name]) => name));
+  if (!parsed) return null;
+  const { item, amount, tag, firstWord, prefix, expense_date } = parsed;
   const folded = item.toLowerCase();
   const remembered = memory.get(item);
-  const firstWord = item.split(/\s/, 1)[0];
   const leading = rules.find(([name, , , leading]) => leading && name === firstWord)?.[0];
   const matched = rules.find(([, words]) => words.some((word) => folded.includes(word)))?.[0];
   const keyword = matched && matched !== "餐飲" ? matched
     : rules.find(([, , additional = []]) => additional.some((word) => folded.includes(word)))?.[0] ?? matched;
-  const category = tag ?? (rules.some(([name]) => name === remembered) ? remembered : undefined)
+  const category = tag ?? prefix ?? (rules.some(([name]) => name === remembered) ? remembered : undefined)
     ?? leading ?? keyword ?? "其他";
   return { ...line, item, amount, category, category_source: tag ? "manual" : "auto",
-    expense_date: dated.expense_date, provisional: true };
+    expense_date, provisional: true };
 }
 
 function alreadySynced(id, source) {
@@ -792,14 +858,12 @@ function optimisticSource(source) {
   const memory = new Map(Object.entries(source.category_memory ?? {}));
   const corrections = new Map();
   const ordered = [...pendingMessages].sort(([a], [b]) => BigInt(a) < BigInt(b) ? -1 : 1);
-  for (const [, operation] of ordered) {
+  for (const [id, operation] of ordered) {
     if (operation.category) {
       memory.set(operation.item, operation.category);
-      corrections.set(operation.item, operation.category);
+      corrections.set(operation.item, { id, category: operation.category });
+      continue;
     }
-  }
-  for (const [id, operation] of ordered) {
-    if (operation.category) continue;
     const lines = operation.raw.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/);
     if (lines.length > 1 && lines.at(-1) === "") lines.pop();
     lines.forEach((raw, index) => {
@@ -811,8 +875,10 @@ function optimisticSource(source) {
     });
   }
   return { ...source, unparsed, entries: entries.map((entry) => {
-    const category = corrections.get(entry.item);
-    return category && entry.category_source !== "manual" ? { ...entry, category, pending: true } : entry;
+    const correction = corrections.get(entry.item);
+    if (!correction || entry.category_source === "manual"
+        || (entry.provisional && BigInt(correction.id) < BigInt(entry.message_id))) return entry;
+    return { ...entry, category: correction.category, pending: true };
   }) };
 }
 
@@ -1013,9 +1079,14 @@ function openCategoryEditor(entry) {
   byId("edit-item").textContent = entry.item;
   byId("manual-category-note").hidden = entry.category_source !== "manual";
   categorySelect.replaceChildren(...categories.map((category) => new Option(category)));
-  const latest = [...pendingMessages.values()].reverse().find((operation) => operation.item === entry.item);
-  categorySelect.value = latest?.category ?? (Object.hasOwn(syncedSource.category_memory ?? {}, entry.item)
-    ? syncedSource.category_memory[entry.item] : entry.category);
+  const parsed = typeof entry.raw === "string" ? parsePreviewEntry(entry, categories) : null;
+  if (parsed?.prefix && parsed.item === entry.item) {
+    categorySelect.value = entry.category;
+  } else {
+    const latest = [...pendingMessages.values()].reverse().find((operation) => operation.item === entry.item);
+    categorySelect.value = latest?.category ?? (Object.hasOwn(syncedSource.category_memory ?? {}, entry.item)
+      ? syncedSource.category_memory[entry.item] : entry.category);
+  }
   categoryStatus.textContent = "";
   categoryDialog.showModal();
 }
@@ -1049,14 +1120,21 @@ byId("category-form").addEventListener("submit", async (event) => {
 
 function positionComposer() {
   const viewport = window.visualViewport;
-  const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-  composer.style.setProperty("--keyboard-inset", `${inset}px`);
+  if (viewport) {
+    const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+    composer.style.setProperty("--keyboard-inset", `${inset}px`);
+  }
+  fitCalendar();
 }
 
+window.addEventListener("resize", positionComposer);
 if (window.visualViewport) {
   window.visualViewport.addEventListener("resize", positionComposer);
   window.visualViewport.addEventListener("scroll", positionComposer);
   positionComposer();
+}
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(() => fitCalendar()).observe(composer, { box: "border-box" });
 }
 
 initializePanelToggles();
