@@ -775,6 +775,7 @@ function restoreSession() {
 
 const datePrefix = /^\s*([0-9]{1,2})\/([0-9]{1,2})(?![0-9/])/;
 const categoryCommand = "!ledger-category ";
+const categoryNotice = "🏷️ ";
 const amountNumber = "(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\\.[0-9]+)?";
 const amountPattern = new RegExp(
   "((?:(?:NT\\$|\\$)[ \\t]*)?([+-]?" + amountNumber + "))(?:[ \\t]*元)?", "gi",
@@ -1049,7 +1050,7 @@ byId("record-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const raw = recordInput.value;
   if (sendInProgress || !webhookURL || !raw.trim()) return;
-  if (raw.startsWith(categoryCommand)) {
+  if (raw.startsWith(categoryCommand) || raw.startsWith(categoryNotice)) {
     sendStatus.dataset.state = "error";
     sendStatus.textContent = "請點選支出品項更改分類。";
     return;
@@ -1101,12 +1102,13 @@ byId("category-form").addEventListener("submit", async (event) => {
   const category = categorySelect.value;
   if (sendInProgress || !webhookURL || !editingEntry || !categories.includes(category)) return;
   const { id: entryId, item } = editingEntry;
+  const previous = ledger.entries.find((entry) => entry.id === entryId)?.category ?? editingEntry.category;
   sendInProgress = true;
   recordSend.disabled = true;
   categorySave.disabled = categoryCancel.disabled = categorySelect.disabled = true;
   categoryStatus.textContent = "送出中…";
   try {
-    const { id } = await sendWebhook(categoryCommand + entryId + " " + category);
+    const { id } = await sendWebhook(`${categoryNotice}${item}｜分類：${previous} → ${category}`);
     categoryDialog.close();
     showPending(id, { item, category }, "已送出分類修正");
   } catch {
