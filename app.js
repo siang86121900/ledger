@@ -326,14 +326,16 @@ function renderEntry(entry) {
   date.dateTime = entry.date === entry.expense_date ? entry.date : entry.at;
   const item = element("div", "entry-item");
   const store = typeof entry.store === "string" ? entry.store.trim() : "";
-  const label = store ? `${entry.item}・${shortStoreName(store)}` : entry.item;
+  const shortStore = store ? shortStoreName(store) : "";
+  const label = store ? `${shortStore}・${entry.item}` : entry.item;
   const editable = webhookURL && entry.item && !entry.provisional
     && /^[0-9]{1,20}-[0-9]+$/.test(entry.id);
   const itemLabel = element(editable ? "button" : "span", editable ? "entry-edit" : "", label);
   if (store) itemLabel.classList.add("entry-label-with-store");
   if (editable) {
     itemLabel.type = "button";
-    itemLabel.setAttribute("aria-label", `更改「${label}」的分類`);
+    const accessibleLabel = store ? `${entry.item}・${shortStore}` : entry.item;
+    itemLabel.setAttribute("aria-label", `更改「${accessibleLabel}」的分類`);
     itemLabel.addEventListener("click", () => openCategoryEditor(entry));
   } else if (store) {
     itemLabel.title = store;
