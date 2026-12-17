@@ -300,27 +300,48 @@ function renderBars(months, current) {
   }));
 }
 
+// Each list remembers its own expanded rows while the page is open.
+const expandedEntries = new Set();
+const expandedCalendarEntries = new Set();
+const expandedRecentEntries = new Set();
+
 function renderEntries() {
   const month = monthFilter.value;
   const category = categoryFilter.value;
   const entries = ledger.entries.filter((entry) => entry.month === month
     && (!category || entry.category === category));
   byId("entries-summary").textContent = `${monthLabel(month)}｜${entries.length} 筆｜${money(sum(entries.map((entry) => entry.amount)))}`;
-  byId("entries").replaceChildren(...(entries.length ? entries.map(renderEntry) :
-    [element("li", "empty", "這個月份與分類沒有支出明細。")]));
+  byId("entries").replaceChildren(...(entries.length
+    ? entries.map((entry) => renderEntry(entry, expandedEntries))
+    : [element("li", "empty", "這個月份與分類沒有支出明細。")]));
 }
 
+// 與 invoice_daily.py 的 STORE_ALIASES 同步。
+const STORE_ALIASES = [
+  ["全家", ["全家便利商店"]],
+  ["7-11", ["統一超商", "7-11", "7-ELEVEN"]],
+  ["萊爾富", ["萊爾富"]],
+  ["OK", ["來來超商", "OK超商", "OK便利商店"]],
+];
+
 function shortStoreName(store) {
+  const name = store.trim().replace(/\s+/gu, " ");
+  const business = name.split("股份有限公司", 1)[0].trim() || name;
+  const key = business.toUpperCase();
+  for (const [alias, prefixes] of STORE_ALIASES) {
+    if (key === alias || prefixes.some((prefix) => key.startsWith(prefix))) return alias;
+  }
+
   // 公司型態、空白或括號能界定分店名稱。無分隔的「店」可能是品牌的一部分。
   const withoutBranch = store
-    .replace(/\s*[（(][^（）()]*?(?:分公司|營業所|門市|店)[）)]$/u, "")
-    .replace(/(?:股份有限公司|有限公司)\s*.*(?:分公司|營業所|門市|店)$/u, "")
-    .replace(/\s+\S*(?:分公司|營業所|門市|店)$/u, "")
-    .replace(/(?:股份有限公司|有限公司|分公司|營業所|門市)$/u, "");
+    .replace(/\s*[（(][^（）()]*?(?:分公司|營業所|門市(?:部)?|店)[）)]$/u, "")
+    .replace(/(?:股份有限公司|有限公司)\s*.*(?:分公司|營業所|門市(?:部)?|店)$/u, "")
+    .replace(/\s+\S*(?:分公司|營業所|門市(?:部)?|店)$/u, "")
+    .replace(/(?:股份有限公司|有限公司|分公司|營業所|門市(?:部)?)$/u, "");
   return withoutBranch.trim().replace(/餐飲$/u, "").trim() || store;
 }
 
-function renderEntry(entry) {
+function renderEntry(entry, expandedIds) {
   const row = element("li", "entry");
   const date = element("time", "entry-date", entry.date);
   date.dateTime = entry.date === entry.expense_date ? entry.date : entry.at;
@@ -328,20 +349,40 @@ function renderEntry(entry) {
   const store = typeof entry.store === "string" ? entry.store.trim() : "";
   const shortStore = store ? shortStoreName(store) : "";
   const label = store ? `${shortStore}・${entry.item}` : entry.item;
+  const fullLabel = store ? `${store}\n${entry.item}` : entry.item;
+  const actions = element("div", "entry-actions");
+  const toggle = element("button", "entry-toggle");
+  const id = entry.id;
+  const hasId = typeof id === "string" && id.length > 0;
+  let expanded = hasId && expandedIds.has(id);
+  const text = element("span", "entry-text", expanded ? fullLabel : label);
+  const indicator = element("span", "entry-indicator", "▾");
+  indicator.setAttribute("aria-hidden", "true");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", String(expanded));
+  toggle.append(text, indicator);
+  toggle.addEventListener("click", () => {
+    expanded = !expanded;
+    if (hasId) {
+      if (expanded) expandedIds.add(id);
+      else expandedIds.delete(id);
+    }
+    toggle.setAttribute("aria-expanded", String(expanded));
+    text.textContent = expanded ? fullLabel : label;
+  });
+  actions.append(toggle);
+
   const editable = webhookURL && entry.item && !entry.provisional
     && /^[0-9]{1,20}-[0-9]+$/.test(entry.id);
-  const itemLabel = element(editable ? "button" : "span", editable ? "entry-edit" : "", label);
-  if (store) itemLabel.classList.add("entry-label-with-store");
   if (editable) {
-    itemLabel.type = "button";
+    const edit = element("button", "entry-edit", "改分類");
+    edit.type = "button";
     const accessibleLabel = store ? `${entry.item}・${shortStore}` : entry.item;
-    itemLabel.setAttribute("aria-label", `更改「${accessibleLabel}」的分類`);
-    itemLabel.addEventListener("click", () => openCategoryEditor(entry));
-  } else if (store) {
-    itemLabel.title = store;
+    edit.setAttribute("aria-label", `更改「${accessibleLabel}」的分類`);
+    edit.addEventListener("click", () => openCategoryEditor(entry));
+    actions.append(edit);
   }
-  item.append(itemLabel);
-  item.append(categoryLabel(entry.category, categories.indexOf(entry.category)));
+  item.append(actions, categoryLabel(entry.category, categories.indexOf(entry.category)));
   if (entry.pending) item.append(element("span", "pending-label", "待同步"));
   row.append(date, item, element("strong", "entry-amount", money(entry.amount)));
   return row;
@@ -401,7 +442,7 @@ function renderCalendarDetails(date, days) {
   byId("calendar-details").hidden = !date;
   const day = days.get(date);
   byId("calendar-date").textContent = date ? `${date} 支出明細｜合計 ${money(day?.total ?? 0)}` : "";
-  const rows = (day?.items ?? []).map(renderEntry);
+  const rows = (day?.items ?? []).map((entry) => renderEntry(entry, expandedCalendarEntries));
   if (date && !rows.length) rows.push(element("li", "empty", "這一天沒有支出。"));
   const list = byId("calendar-entries");
   const scrollTop = list.scrollTop;
@@ -900,8 +941,8 @@ function optimisticSource(source) {
 
 function renderDashboard(preserveSelection = true) {
   render(optimisticSource(syncedSource), preserveSelection);
-  const list = ledger.entries.slice(0, 5);
-  byId("recent-entries").replaceChildren(...(list.length ? list.map(renderEntry)
+  const list = ledger.entries.slice(0, 5).map((entry) => renderEntry(entry, expandedRecentEntries));
+  byId("recent-entries").replaceChildren(...(list.length ? list
     : [element("li", "empty", "還沒有記帳。")]));
 }
 
@@ -1067,7 +1108,7 @@ byId("record-form").addEventListener("submit", async (event) => {
   if (sendInProgress || !webhookURL || !raw.trim()) return;
   if (raw.startsWith(categoryCommand) || raw.startsWith(categoryNotice)) {
     sendStatus.dataset.state = "error";
-    sendStatus.textContent = "請點選支出品項更改分類。";
+    sendStatus.textContent = "請點選支出品項旁的「改分類」按鈕。";
     return;
   }
   sendInProgress = true;
